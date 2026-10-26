@@ -199,9 +199,10 @@ fun PlayerScreen(
         maxVolume = maxVolume,
         activity = activity,
         onTap = { controlsVisible = !controlsVisible },
-        onDoubleTap = { left ->
-            viewModel.seekBy(if (left) -10_000 else 30_000)
-            if (jumpHintEnabled) overlay = if (left) "快退 10s" else "快进 30s"
+        onDoubleTap = {
+            // 双击暂停/播放，与单击切控件互不干扰：单击要等 260ms 的判定窗口，
+            // 双击则在第二次抬手的瞬间直接执行，不会再触发单击。
+            overlay = if (viewModel.togglePlay()) "播放" else "暂停"
         },
         onOverlay = { overlay = it },
         onSeekPreview = { seekPreview = it }
@@ -229,7 +230,7 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // ---------- 手势层：单击显隐、双击快退快进、长按加速、上下滑音量亮度、横滑进度 ----------
+        // ---------- 手势层：单击显隐、双击暂停/播放、长按加速、上下滑音量亮度、横滑进度 ----------
         Box(modifier = Modifier.fillMaxSize().then(gestureModifier))
 
         if (!locked && controlsVisible) {
@@ -244,7 +245,7 @@ fun PlayerScreen(
                 sleepRemainingSec = sleepRemaining,
                 onOpenSpeed = { panel = PlayerPanel.Speed },
                 onBack = onBack,
-                onTogglePlay = viewModel::togglePlay,
+                onTogglePlay = { viewModel.togglePlay() },
                 onPrev = viewModel::playPrevious,
                 onNext = { viewModel.playNext() },
                 onSliderStart = {
@@ -474,8 +475,11 @@ fun PlayerScreen(
  * 播放页手势。
  *
  * 合并到一个 pointerInput 里手写状态机，是因为 Compose 的多个 pointerInput 会并行接收事件：
- * 「长按加速」「双击快进」「上下滑调亮度/音量」「横滑拖进度」四条通道分开写会互相抢事件，
+ * 「长按加速」「双击暂停」「上下滑调亮度/音量」「横滑拖进度」四条通道分开写会互相抢事件，
  * 表现为调音量时顺带触发双击、长按加速时找不到停下的时机。
+ *
+ * 双击不再分左右半屏（那是快退/快进的玩法），统一按「暂停/播放」，
+ * 快退快进留给工具条上的跳转按钮与悬浮按钮，两者都能单独配秒数。
  */
 @Composable
 private fun rememberVideoGestureModifier(
@@ -486,7 +490,7 @@ private fun rememberVideoGestureModifier(
     maxVolume: Int,
     activity: Activity?,
     onTap: () -> Unit,
-    onDoubleTap: (Boolean) -> Unit,
+    onDoubleTap: () -> Unit,
     onOverlay: (String?) -> Unit,
     onSeekPreview: (Long?) -> Unit
 ): Modifier {
@@ -597,7 +601,7 @@ private fun rememberVideoGestureModifier(
                     if (downTime - lastTapTime < DOUBLE_TAP_MS) {
                         pendingTap?.cancel()
                         lastTapTime = 0L
-                        onDoubleTap(startX < size.width / 2f)
+                        onDoubleTap()
                     } else {
                         lastTapTime = downTime
                         pendingTap = scope.launch {

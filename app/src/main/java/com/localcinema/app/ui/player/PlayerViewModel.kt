@@ -636,14 +636,24 @@ class PlayerViewModel @Inject constructor(
         if (!p.isPlaying && p.playbackState != Player.STATE_ENDED) p.play()
     }
 
-    fun togglePlay() {
-        val p = attachedPlayer ?: return
-        if (p.isPlaying) {
+    /**
+     * 播放 / 暂停切换。
+     *
+     * @return 切换后是否处于播放状态。双击暂停要在同一个手势里立刻给出提示，
+     * 不能等 `isPlaying` 这轮 StateFlow 派发回来再读（ExoPlayer 的状态回调是异步的，
+     * 此前读到的是切换前的旧值，提示会反）。
+     * 播放器还没连上时返回 false。
+     */
+    fun togglePlay(): Boolean {
+        val p = attachedPlayer ?: return false
+        return if (p.isPlaying) {
             p.pause()
+            false
         } else {
             // ENDED 状态下 play() 不会自动从头开始
             if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
             p.play()
+            true
         }
     }
 
