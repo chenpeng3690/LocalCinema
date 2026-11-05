@@ -176,7 +176,7 @@ fun SettingsScreen(
                 value = if (settings.longPressSpeedPercent <= 0) {
                     "已关闭"
                 } else {
-                    String.format("%.1fx", settings.longPressSpeedPercent / 100f)
+                    String.format("%.1f 倍", settings.longPressSpeedPercent / 100f)
                 },
                 onClick = { speedDialog = true }
             )
@@ -296,9 +296,9 @@ fun SettingsScreen(
             title = "长按画面加速",
             choices = listOf(
                 Choice("关闭", 0),
-                Choice("1.5x", 150),
-                Choice("2.0x", 200),
-                Choice("3.0x", 300)
+                Choice("1.5 倍", 150),
+                Choice("2.0 倍", 200),
+                Choice("3.0 倍", 300)
             ),
             selected = settings.longPressSpeedPercent,
             onDismiss = { speedDialog = false }

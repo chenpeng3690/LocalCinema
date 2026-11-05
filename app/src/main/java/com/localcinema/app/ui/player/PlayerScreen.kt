@@ -118,7 +118,7 @@ fun PlayerScreen(
     val playlistMode by viewModel.playlistMode.collectAsStateWithLifecycle()
     val boosting by viewModel.boosting.collectAsStateWithLifecycle()
     val sleepRemaining by viewModel.sleepRemainingSec.collectAsStateWithLifecycle()
-    val boostSpeed by viewModel.boostSpeedPercent.collectAsStateWithLifecycle()
+    val activeBoost by viewModel.activeBoostPercent.collectAsStateWithLifecycle()
     val jumpHintEnabled by viewModel.jumpHintEnabled.collectAsStateWithLifecycle()
     val manualSubtitle by viewModel.externalSubtitleManual.collectAsStateWithLifecycle()
 
@@ -185,7 +185,14 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(controlsVisible, isPlaying, locked, panel) {
-        if (controlsVisible && isPlaying && !locked && panel == PlayerPanel.None) {
+        // 锁定态也要按时收掉右侧的解锁按钮：锁定的意义就是屏幕上什么都不留。
+        // 非锁定态沿用原规则——暂停时不自动隐藏，方便接着操作。
+        val shouldHide = if (locked) {
+            controlsVisible && panel == PlayerPanel.None
+        } else {
+            controlsVisible && isPlaying && panel == PlayerPanel.None
+        }
+        if (shouldHide) {
             delay(3_000)
             controlsVisible = false
         }
@@ -240,7 +247,7 @@ fun PlayerScreen(
                 positionMs = seekPreview ?: if (sliderDragging) sliderValue.toLong() else positionMs,
                 durationMs = durationMs,
                 speedPercent = speedPercent,
-                displayedSpeedPercent = if (boosting) boostSpeed else speedPercent,
+                displayedSpeedPercent = if (boosting) activeBoost else speedPercent,
                 boosting = boosting,
                 sleepRemainingSec = sleepRemaining,
                 onOpenSpeed = { panel = PlayerPanel.Speed },
@@ -260,10 +267,6 @@ fun PlayerScreen(
                     viewModel.seekTo(sliderValue.toLong())
                     sliderDragging = false
                 },
-                onLock = {
-                    locked = true
-                    controlsVisible = false
-                },
                 onOpenSubtitle = { panel = PlayerPanel.Subtitle },
                 onOpenAudio = { panel = PlayerPanel.Audio },
                 onOpenMore = { panel = PlayerPanel.More }
@@ -275,31 +278,31 @@ fun PlayerScreen(
             val containerWidth = maxWidth
             val containerHeight = maxHeight
 
-            if (!locked) {
-                if (jumpLeft.enabled && (controlsVisible || jumpLeft.constantVisible)) {
-                    ConfigJumpButton(
-                        config = jumpLeft,
-                        forward = false,
-                        containerWidth = containerWidth,
-                        containerHeight = containerHeight,
-                        onTrigger = {
-                            viewModel.seekBy(-jumpLeft.seconds * 1000L)
-                            if (jumpHintEnabled) overlay = "快退 ${jumpLeft.seconds}s"
-                        }
-                    )
-                }
-                if (jumpRight.enabled && (controlsVisible || jumpRight.constantVisible)) {
-                    ConfigJumpButton(
-                        config = jumpRight,
-                        forward = true,
-                        containerWidth = containerWidth,
-                        containerHeight = containerHeight,
-                        onTrigger = {
-                            viewModel.seekBy(jumpRight.seconds * 1000L)
-                            if (jumpHintEnabled) overlay = "快进 ${jumpRight.seconds}s"
-                        }
-                    )
-                }
+            // 锁定锁的是滑动误触，不锁这两个按钮：锁定后 controlsVisible 已被置 false，
+            // 靠 `|| locked` 让快退/快进仍然显示可用（用户配了 enabled 才有）
+            if (jumpLeft.enabled && (controlsVisible || jumpLeft.constantVisible || locked)) {
+                ConfigJumpButton(
+                    config = jumpLeft,
+                    forward = false,
+                    containerWidth = containerWidth,
+                    containerHeight = containerHeight,
+                    onTrigger = {
+                        viewModel.seekBy(-jumpLeft.seconds * 1000L)
+                        if (jumpHintEnabled) overlay = "快退 ${jumpLeft.seconds}s"
+                    }
+                )
+            }
+            if (jumpRight.enabled && (controlsVisible || jumpRight.constantVisible || locked)) {
+                ConfigJumpButton(
+                    config = jumpRight,
+                    forward = true,
+                    containerWidth = containerWidth,
+                    containerHeight = containerHeight,
+                    onTrigger = {
+                        viewModel.seekBy(jumpRight.seconds * 1000L)
+                        if (jumpHintEnabled) overlay = "快进 ${jumpRight.seconds}s"
+                    }
+                )
             }
         }
 
@@ -354,27 +357,77 @@ fun PlayerScreen(
             )
         }
 
-        // ---------- 锁定态 ----------
-        if (locked) {
+        // ---------- 右侧中部的锁定 / 解锁按钮 ----------
+        // 只在控件可见时出现（进页面、点屏幕唤出），跟着控件一起 3 秒后收掉。
+        // 全屏看片时右侧不该常年挂着一个按钮。
+        if (controlsVisible) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 20.dp)
+                    .padding(end = 16.dp)
                     .size(42.dp)
                     .clip(CircleShape)
                     .background(PlayerColors.PlayerPlayBg)
                     .clickable {
-                        locked = false
-                        controlsVisible = true
+                        if (locked) {
+                            locked = false
+                            controlsVisible = true
+                        } else {
+                            locked = true
+                            controlsVisible = false
+                            overlay = "已锁定，滑动已禁用"
+                        }
                     },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.LockOpen,
-                    contentDescription = "解锁",
+                    imageVector = if (locked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                    contentDescription = if (locked) "解锁" else "锁定",
                     tint = Color.White,
                     modifier = Modifier.size(18.dp)
                 )
+            }
+        }
+
+        // ---------- 锁定态的只读进度条 ----------
+        // 锁定后工具条不出现，点一下屏幕只想瞄一眼播到哪了：给一条进度 + 两个时间，
+        // 不可拖动（拖动属于被冻结的滑动手势），跟着 controlsVisible 一起 3 秒后收掉
+        if (locked && controlsVisible) {
+            val fraction = if (durationMs > 0) {
+                (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+            } else 0f
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(PlayerColors.Scrim)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(text = formatMs(positionMs), color = Color.White, fontSize = 10.sp)
+                    Text(text = formatMs(durationMs), color = Color.White, fontSize = 10.sp)
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(PlayerColors.PlayerPlayBg)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fraction)
+                            .height(3.dp)
+                            .background(PlayerColors.Accent)
+                    )
+                }
             }
         }
 
@@ -499,7 +552,6 @@ private fun rememberVideoGestureModifier(
     var pendingTap by remember { mutableStateOf<Job?>(null) }
 
     return Modifier.pointerInput(locked) {
-        if (locked) return@pointerInput
         val slop = viewConfiguration.touchSlop
 
         awaitEachGesture {
@@ -520,6 +572,7 @@ private fun rememberVideoGestureModifier(
 
             val boostJob = scope.launch {
                 delay(LONG_PRESS_MS)
+                // 锁定态也保留长按加速：锁的只是滑动误触，长按是主动行为
                 if (!moved) {
                     boosting = true
                     viewModel.beginTemporarySpeedUp()
@@ -540,6 +593,10 @@ private fun rememberVideoGestureModifier(
                 if (!moved || boosting) continue
 
                 if (mode == GestureMode.Undecided) {
+                    // 锁定态只冻结「滑动类」手势（进度、音量、亮度）。
+                    // 这里不能提前 return：点击/双击要在抬手时判定，提前退出就把双击暂停一起废了。
+                    // 保持 Undecided 一路 continue 到抬手，由下面的分支处理。
+                    if (locked) continue
                     mode = when {
                         abs(dx) > abs(dy) -> GestureMode.Seek
                         startX < size.width / 2f -> GestureMode.Brightness
@@ -596,8 +653,13 @@ private fun rememberVideoGestureModifier(
 
                 GestureMode.Brightness, GestureMode.Volume -> onOverlay(null)
 
-                else -> {
-                    // 没有明显位移：判定为单击或双击
+                else -> if (!moved && !down.isConsumed) {
+                    // 没有明显位移：判定为单击或双击。
+                    // 两个守卫缺一不可：
+                    // - moved：锁定态下滑动时 mode 停在 Undecided，不排除就会把「划一下」当成点击
+                    // - down.isConsumed：锁定/解锁按钮和工具条都画在这一层之上，点它们时 down 已被
+                    //   它们消费，但手势层用的是 requireUnconsumed=false 照样收得到，不排除就会在
+                    //   260ms 后再补一次 onTap，把刚设好的 controlsVisible 又翻回去
                     if (downTime - lastTapTime < DOUBLE_TAP_MS) {
                         pendingTap?.cancel()
                         lastTapTime = 0L
@@ -700,7 +762,6 @@ private fun PlayerControls(
     onSliderStart: () -> Unit,
     onSliderChange: (Float) -> Unit,
     onSliderFinish: () -> Unit,
-    onLock: () -> Unit,
     onOpenSubtitle: () -> Unit,
     onOpenAudio: () -> Unit,
     onOpenMore: () -> Unit
@@ -855,7 +916,6 @@ private fun PlayerControls(
                 )
                 ToolItem(icon = Icons.Rounded.Subtitles, label = "字幕", onClick = onOpenSubtitle)
                 ToolItem(icon = Icons.Rounded.Audiotrack, label = "音轨", onClick = onOpenAudio)
-                ToolItem(icon = Icons.Rounded.Lock, label = "锁定", onClick = onLock)
             }
         }
     }

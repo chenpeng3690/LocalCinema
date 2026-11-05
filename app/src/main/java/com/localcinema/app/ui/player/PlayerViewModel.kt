@@ -122,9 +122,18 @@ class PlayerViewModel @Inject constructor(
     private val _jumpHintEnabled = MutableStateFlow(true)
     val jumpHintEnabled: StateFlow<Boolean> = _jumpHintEnabled.asStateFlow()
 
-    /** 长按画面临时加速的目标倍速 */
+    /** 长按画面加速的倍数档位（150 / 200 / 300 = 1.5 / 2 / 3 倍），0 表示关闭 */
     private val _boostSpeedPercent = MutableStateFlow(200)
     val boostSpeedPercent: StateFlow<Int> = _boostSpeedPercent.asStateFlow()
+
+    /**
+     * 本次长按实际生效的临时倍速（百分数），没在加速时为 0。
+     *
+     * 档位是倍数，实际值取决于长按那一刻的倍速（1.8x 按 2 倍是 3.6x），
+     * 所以角标不能再显示档位本身，得显示算出来的这个数。
+     */
+    private val _activeBoostPercent = MutableStateFlow(0)
+    val activeBoostPercent: StateFlow<Int> = _activeBoostPercent.asStateFlow()
 
     private var speedBeforeBoost: Int? = null
 
@@ -674,11 +683,22 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /** 长按画面：临时拉高倍速，松开还原，不改用户设置 */
+    /**
+     * 长按画面：临时拉高倍速，松开还原，不改用户设置。
+     *
+     * 档位按「倍数」算，不是「固定切到某个倍速」：当前 1.8x 长按 2 倍应落到 3.6x。
+     * 早先按绝对值处理（不管当前多少都切到 2.0x），在 1.8x 这种非档位倍速上只快 0.2x，
+     * 手感上等于没反应。
+     */
     fun beginTemporarySpeedUp() {
-        val target = _boostSpeedPercent.value
-        if (target <= 0 || speedBeforeBoost != null) return
-        speedBeforeBoost = _speedPercent.value
+        val factor = _boostSpeedPercent.value
+        if (factor <= 0 || speedBeforeBoost != null) return
+        val current = _speedPercent.value
+        // 已经顶到 5.0x 上限时算出来不会更快，就别进加速态（否则会挂着「松开恢复原速」却没加速）
+        val target = (current * factor / 100).coerceIn(50, 500)
+        if (target <= current) return
+        speedBeforeBoost = current
+        _activeBoostPercent.value = target
         attachedPlayer?.setPlaybackSpeed(target / 100f)
         _boosting.value = true
     }
@@ -688,6 +708,7 @@ class PlayerViewModel @Inject constructor(
         speedBeforeBoost = null
         attachedPlayer?.setPlaybackSpeed(back / 100f)
         _boosting.value = false
+        _activeBoostPercent.value = 0
     }
 
     fun seekTo(positionMs: Long) {
