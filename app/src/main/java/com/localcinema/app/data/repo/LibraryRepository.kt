@@ -4,10 +4,12 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import com.localcinema.app.data.backup.PendingProgressStore
 import com.localcinema.app.data.db.AlbumDao
 import com.localcinema.app.data.db.AlbumEntity
 import com.localcinema.app.data.db.VideoDao
 import com.localcinema.app.data.db.VideoEntity
+import com.localcinema.app.data.prefs.SettingsStore
 import com.localcinema.app.data.scanner.AlbumPath
 import com.localcinema.app.data.scanner.SafScanner
 import com.localcinema.app.data.scanner.VideoFormats
@@ -46,7 +48,9 @@ class LibraryRepository @Inject constructor(
     private val albumDao: AlbumDao,
     private val videoDao: VideoDao,
     private val scanner: SafScanner,
-    private val thumbs: ThumbnailStore
+    private val thumbs: ThumbnailStore,
+    private val pendingProgress: PendingProgressStore,
+    private val settingsStore: SettingsStore
 ) {
 
     private val _scanState = MutableStateFlow<ScanState>(ScanState.Idle)
@@ -185,6 +189,10 @@ class LibraryRepository @Inject constructor(
             }
 
             videoDao.upsertAll(entities)
+
+            // 备份恢复的播放进度：按专辑 + 视频相对路径 / 文件名+大小匹配到重新扫描出的视频
+            val progressRemaps = pendingProgress.applyTo(album, entities)
+            if (progressRemaps.isNotEmpty()) settingsStore.remapLastVideoId(progressRemaps)
 
             // 增量：本次没扫到的旧记录标为失效，不物理删除（保留其播放进度）
             val scannedUris = entities.mapTo(HashSet()) { it.uri }

@@ -1,15 +1,20 @@
 package com.localcinema.app.ui.settings
 
 import android.widget.Toast
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -18,6 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,6 +35,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,6 +62,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
@@ -104,6 +118,10 @@ class SettingsViewModel @Inject constructor(
 
     fun setJumpHintEnabled(value: Boolean) {
         viewModelScope.launch { store.setJumpHintEnabled(value) }
+    }
+
+    fun setBoardPenWidth(value: Int) {
+        viewModelScope.launch { store.setBoardPenWidth(value) }
     }
 }
 
@@ -245,6 +263,75 @@ fun SettingsScreen(
             )
         }
 
+        SettingGroup(title = "画板") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "画笔粗细", fontSize = 12.sp, color = PlayerColors.TextPrimary)
+                        Text(
+                            text = "暂停并锁定播放页后，点画面右上角「画板」进入",
+                            fontSize = 9.5.sp,
+                            color = PlayerColors.TextTertiary,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
+                    Text(
+                        text = "${settings.boardPenWidthDp} dp",
+                        fontSize = 12.5.sp,
+                        color = PlayerColors.Accent
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp)
+                        .height(80.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PlayerColors.SurfaceElevated)
+                        .border(1.dp, PlayerColors.Divider, RoundedCornerShape(10.dp))
+                ) {
+                    PenWidthPreview(
+                        widthDp = settings.boardPenWidthDp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight()
+                            .padding(horizontal = 16.dp, vertical = 16.dp)
+                    )
+                }
+                Slider(
+                    value = settings.boardPenWidthDp.toFloat(),
+                    onValueChange = { value ->
+                        viewModel.setBoardPenWidth(value.roundToInt())
+                    },
+                    valueRange = 1f..24f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = PlayerColors.Accent,
+                        inactiveTrackColor = PlayerColors.PlayerTrackInactive
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .height(24.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(text = "细 1dp", fontSize = 9.sp, color = PlayerColors.TextTertiary)
+                    Text(text = "粗 24dp", fontSize = 9.sp, color = PlayerColors.TextTertiary)
+                }
+            }
+        }
+
         SettingGroup(title = "启动与恢复") {
             SettingSwitchRow(
                 title = "启动直达上次专辑",
@@ -264,7 +351,7 @@ fun SettingsScreen(
         SettingGroup(title = "数据") {
             SettingValueRow(
                 title = "备份与恢复",
-                value = "设置 · 专辑 · 封面",
+                value = "设置 · 专辑 · 封面 · 进度",
                 onClick = onOpenBackup
             )
         }
@@ -272,7 +359,7 @@ fun SettingsScreen(
         SettingGroup(title = "关于") {
             SettingValueRow(
                 title = "版本",
-                value = "1.1.0",
+                value = "1.2.0",
                 onClick = null
             )
             SettingDivider()
@@ -412,6 +499,29 @@ private fun <T> ChoiceDialog(
             }
         }
     )
+}
+
+/** 画板画笔粗细预览：按当前 dp 画一条波浪线，直观看到笔迹大概多粗 */
+@Composable
+private fun PenWidthPreview(widthDp: Int, modifier: Modifier = Modifier) {
+    val ink = PlayerColors.TextPrimary
+    Canvas(modifier = modifier) {
+        val stroke = widthDp.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val start = Offset(w * 0.04f, h * 0.55f)
+        val path = Path().apply {
+            moveTo(start.x, start.y)
+            cubicTo(w * 0.22f, h * 0.30f, w * 0.36f, h * 0.78f, w * 0.52f, h * 0.50f)
+            cubicTo(w * 0.68f, h * 0.24f, w * 0.82f, h * 0.76f, w * 0.96f, h * 0.45f)
+        }
+        drawPath(
+            path = path,
+            color = ink,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawCircle(color = ink, radius = stroke / 2f, center = start)
+    }
 }
 
 @Composable

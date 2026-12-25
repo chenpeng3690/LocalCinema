@@ -103,6 +103,14 @@ class PlayerViewModel @Inject constructor(
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
+    /** 播放意图：缓冲 / 播放中为 true，用户暂停后为 false（用于区分「暂停」和「缓冲中」） */
+    private val _playWhenReady = MutableStateFlow(false)
+    val playWhenReady: StateFlow<Boolean> = _playWhenReady.asStateFlow()
+
+    /** 暂停画板画笔粗细（dp），来自设置 */
+    private val _boardPenWidthDp = MutableStateFlow(6)
+    val boardPenWidthDp: StateFlow<Int> = _boardPenWidthDp.asStateFlow()
+
     private val _resumeHint = MutableStateFlow<String?>(null)
     val resumeHint: StateFlow<String?> = _resumeHint.asStateFlow()
 
@@ -199,6 +207,10 @@ class PlayerViewModel @Inject constructor(
             _isPlaying.value = isPlaying
         }
 
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            _playWhenReady.value = playWhenReady
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) onEnded()
             if (playbackState == Player.STATE_READY) verifyResumePosition()
@@ -281,6 +293,7 @@ class PlayerViewModel @Inject constructor(
             nextCountdownEnabled = s.nextCountdown
             _boostSpeedPercent.value = s.longPressSpeedPercent
             _jumpHintEnabled.value = s.jumpHintEnabled
+            _boardPenWidthDp.value = s.boardPenWidthDp
         }
 
         connection.acquire()
@@ -292,12 +305,14 @@ class PlayerViewModel @Inject constructor(
                     // 连接被释放：解绑，等重连后的新实例再走一遍起播判断
                     attachedPlayer?.removeListener(listener)
                     attachedPlayer = null
+                    _playWhenReady.value = false
                     return@collect
                 }
                 if (p !== attachedPlayer) {
                     attachedPlayer?.removeListener(listener)
                     p.addListener(listener)
                     attachedPlayer = p
+                    _playWhenReady.value = p.playWhenReady
                     startPlaybackIfNeeded(p)
                 }
             }
@@ -325,6 +340,7 @@ class PlayerViewModel @Inject constructor(
                 nextCountdownEnabled = settings.nextCountdown
                 _boostSpeedPercent.value = settings.longPressSpeedPercent
                 _jumpHintEnabled.value = settings.jumpHintEnabled
+                _boardPenWidthDp.value = settings.boardPenWidthDp
                 // 字幕样式可能在另一个入口被改过，同步但不覆盖当前开关以外的状态
                 val prefs = _subtitlePrefs.value
                 _subtitlePrefs.value = prefs.copy(

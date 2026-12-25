@@ -55,7 +55,9 @@ data class AppSettings(
     /** 主题模式：dark / light / system */
     val themeMode: String = "dark",
     /** 快退/快进后是否在屏幕中央弹出「快进 30s」这类提示 */
-    val jumpHintEnabled: Boolean = true
+    val jumpHintEnabled: Boolean = true,
+    /** 暂停画板的画笔粗细（dp），在设置里调整 */
+    val boardPenWidthDp: Int = 6
 )
 
 @Singleton
@@ -86,6 +88,7 @@ class SettingsStore @Inject constructor(
         val subtitleBottomPadding = intPreferencesKey("subtitle_bottom_padding")
         val themeMode = stringPreferencesKey("theme_mode")
         val jumpHintEnabled = booleanPreferencesKey("jump_hint_enabled")
+        val boardPenWidthDp = intPreferencesKey("board_pen_width")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -118,7 +121,8 @@ class SettingsStore @Inject constructor(
             subtitleDelayMs = p[Keys.subtitleDelayMs] ?: 0L,
             subtitleBottomPadding = p[Keys.subtitleBottomPadding] ?: 48,
             themeMode = p[Keys.themeMode] ?: "dark",
-            jumpHintEnabled = p[Keys.jumpHintEnabled] ?: true
+            jumpHintEnabled = p[Keys.jumpHintEnabled] ?: true,
+            boardPenWidthDp = p[Keys.boardPenWidthDp] ?: 6
         )
     }
 
@@ -154,6 +158,17 @@ class SettingsStore @Inject constructor(
             p[Keys.subtitleBottomPadding] = s.subtitleBottomPadding.coerceIn(8, 160)
             p[Keys.themeMode] = s.themeMode
             p[Keys.jumpHintEnabled] = s.jumpHintEnabled
+            p[Keys.boardPenWidthDp] = s.boardPenWidthDp.coerceIn(1, 24)
+        }
+    }
+
+    /** 恢复备份进度后，把「上次播放的视频」指向新手机上对应的视频 id */
+    suspend fun remapLastVideoId(remaps: Map<String, String>) {
+        if (remaps.isEmpty()) return
+        context.dataStore.edit { p ->
+            val current = p[Keys.lastVideoId] ?: return@edit
+            val mapped = remaps[current] ?: return@edit
+            p[Keys.lastVideoId] = mapped
         }
     }
 
@@ -252,5 +267,9 @@ class SettingsStore @Inject constructor(
 
     suspend fun setSubtitleBottomPadding(value: Int) {
         context.dataStore.edit { it[Keys.subtitleBottomPadding] = value.coerceIn(8, 160) }
+    }
+
+    suspend fun setBoardPenWidth(value: Int) {
+        context.dataStore.edit { it[Keys.boardPenWidthDp] = value.coerceIn(1, 24) }
     }
 }

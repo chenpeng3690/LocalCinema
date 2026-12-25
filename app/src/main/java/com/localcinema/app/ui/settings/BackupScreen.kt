@@ -45,6 +45,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.localcinema.app.data.backup.BackupManager
+import com.localcinema.app.data.backup.PendingProgressStore
 import com.localcinema.app.data.backup.RestorePreview
 import com.localcinema.app.data.db.AlbumDao
 import com.localcinema.app.data.db.AlbumEntity
@@ -71,6 +72,7 @@ import javax.inject.Inject
 @HiltViewModel
 class BackupViewModel @Inject constructor(
     private val backupManager: BackupManager,
+    private val pendingProgress: PendingProgressStore,
     private val libraryRepository: LibraryRepository,
     private val albumDao: AlbumDao,
     @ApplicationContext private val appContext: Context
@@ -101,7 +103,10 @@ class BackupViewModel @Inject constructor(
             val result = runCatching { backupManager.export(uri) }
             _busy.value = false
             result.onSuccess { stats ->
-                toast("已备份 ${stats.albumCount} 个专辑、${stats.coverCount} 张封面和全部设置")
+                toast(
+                    "已备份 ${stats.albumCount} 个专辑、${stats.coverCount} 张封面、" +
+                        "${stats.progressCount} 条播放进度和全部设置"
+                )
             }.onFailure { e ->
                 _notice.value = "备份失败：${e.message ?: "未知错误"}"
             }
@@ -139,6 +144,16 @@ class BackupViewModel @Inject constructor(
             result.onSuccess { outcome ->
                 val text = buildString {
                     append("已恢复全部设置和 ${outcome.albumCount} 个专辑（${outcome.coverCount} 张封面）。")
+                    if (outcome.progressCount > 0) {
+                        append("\n\n播放进度：备份中有 ${outcome.progressCount} 条，")
+                        append("已立即恢复 ${outcome.restoredProgressCount} 条")
+                        if (outcome.pendingProgressCount > 0) {
+                            append("；还有 ${outcome.pendingProgressCount} 条等待匹配到视频，")
+                            append("重新扫描或重新关联目录后会自动恢复。")
+                        } else {
+                            append("。")
+                        }
+                    }
                     if (outcome.pendingCount > 0) {
                         append("\n\n其中 ${outcome.pendingCount} 个专辑需要重新关联本机视频目录。")
                         append("请点击下方「重新关联专辑目录」，选择视频所在的文件夹")
@@ -168,22 +183,27 @@ class BackupViewModel @Inject constructor(
 
             _busy.value = true
             val result = runCatching {
+                val progressBefore = pendingProgress.count()
                 val relink = libraryRepository.relinkAlbumsFromRoot(rootTreeUri, pendingIds)
                 var failedScan = 0
                 relink.matchedIds.forEach { id ->
                     libraryRepository.scanAlbum(id)
                     if (libraryRepository.scanState.value is ScanState.Failed) failedScan++
                 }
-                relink to failedScan
+                val progressRestored = (progressBefore - pendingProgress.count()).coerceAtLeast(0)
+                Triple(relink, failedScan, progressRestored)
             }
             _busy.value = false
             libraryRepository.resetScanState()
 
-            result.onSuccess { (relink, failedScan) ->
+            result.onSuccess { (relink, failedScan, progressRestored) ->
                 val text = buildString {
                     append("已重新关联 ${relink.matchedIds.size} 个专辑")
                     if (relink.matchedIds.isNotEmpty()) append("并完成扫描。")
                     else append("。")
+                    if (progressRestored > 0) {
+                        append("\n已自动恢复 $progressRestored 条播放进度。")
+                    }
                     if (failedScan > 0) {
                         append("\n其中 $failedScan 个专辑未扫描到视频，请确认选中的目录下确实有对应的视频文件。")
                     }
@@ -313,7 +333,7 @@ fun BackupScreen(
         SettingGroup(title = "备份") {
             SettingValueRow(
                 title = "备份到文件",
-                value = "设置 · 专辑 · 封面",
+                value = "设置 · 专辑 · 封面 · 播放进度",
                 onClick = {
                     if (busy) {
                         toast(context, "正在处理，请稍候")
@@ -344,7 +364,7 @@ fun BackupScreen(
         }
 
         Text(
-            text = "备份包含：全部设置、专辑名称与排序、专辑封面、目录相对路径。不包含视频文件本身，也不包含播放进度。",
+            text = "备份包含：全部设置、专辑名称与排序、专辑封面、目录相对路径、播放进度与最近播放记录。不包含视频文件本身；换机并重新扫描到相同视频后，播放进度会自动恢复。",
             fontSize = 10.5.sp,
             color = PlayerColors.TextTertiary,
             lineHeight = 16.sp,
@@ -401,7 +421,7 @@ fun BackupScreen(
                 Column {
                     Text("备份时间：${formatTime(p.createdAt)}", fontSize = 12.sp, color = PlayerColors.TextPrimary)
                     Text(
-                        text = "包含：${p.albumCount} 个专辑 · ${p.coverCount} 张封面 · 全部设置",
+                        text = "包含：${p.albumCount} 个专辑 · ${p.coverCount} 张封面 · ${p.progressCount} 条播放进度 · 全部设置",
                         fontSize = 12.sp,
                         color = PlayerColors.TextPrimary,
                         modifier = Modifier.padding(top = 6.dp)
@@ -417,7 +437,7 @@ fun BackupScreen(
                         )
                     }
                     Text(
-                        text = "恢复会覆盖当前全部设置；备份中的专辑会更新名称、排序与封面，本机其他专辑不受影响。",
+                        text = "恢复会覆盖当前全部设置；备份中的专辑会更新名称、排序与封面，本机其他专辑不受影响。播放进度只补充本机没有记录或比本机更旧的条目，不会覆盖更新的进度。",
                         fontSize = 11.sp,
                         color = PlayerColors.TextSecondary,
                         lineHeight = 16.sp,

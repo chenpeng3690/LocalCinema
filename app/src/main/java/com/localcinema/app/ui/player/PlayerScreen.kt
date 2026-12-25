@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
@@ -104,6 +105,8 @@ fun PlayerScreen(
     val player by viewModel.player.collectAsStateWithLifecycle()
     val current by viewModel.currentVideo.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
+    val playWhenReady by viewModel.playWhenReady.collectAsStateWithLifecycle()
+    val boardPenWidthDp by viewModel.boardPenWidthDp.collectAsStateWithLifecycle()
     val resumeHint by viewModel.resumeHint.collectAsStateWithLifecycle()
     val subtitleText by viewModel.subtitleText.collectAsStateWithLifecycle()
     val subtitlePrefs by viewModel.subtitlePrefs.collectAsStateWithLifecycle()
@@ -134,8 +137,15 @@ fun PlayerScreen(
 
     var controlsVisible by remember { mutableStateOf(true) }
     var locked by remember { mutableStateOf(false) }
+    var whiteboardVisible by remember { mutableStateOf(false) }
+    var penColorArgb by remember { mutableLongStateOf(0xFFFFFFFFL) }
     var aspectMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var overlay by remember { mutableStateOf<String?>(null) }
+
+    // 外部恢复播放（耳机/通知/自动续播）时自动退出画板，避免继续在播放画面上书写
+    LaunchedEffect(playWhenReady) {
+        if (playWhenReady) whiteboardVisible = false
+    }
 
     // 控制器还没连上时画面是全黑的。给个 1.5 秒的缓冲再提示，避免一闪而过，
     // 也让「黑屏」变成一句可读懂的状态。
@@ -238,9 +248,12 @@ fun PlayerScreen(
         )
 
         // ---------- 手势层：单击显隐、双击暂停/播放、长按加速、上下滑音量亮度、横滑进度 ----------
-        Box(modifier = Modifier.fillMaxSize().then(gestureModifier))
+        // 画板打开时整层手势禁用，所有触摸交给画板消费
+        if (!whiteboardVisible) {
+            Box(modifier = Modifier.fillMaxSize().then(gestureModifier))
+        }
 
-        if (!locked && controlsVisible) {
+        if (!locked && controlsVisible && !whiteboardVisible) {
             PlayerControls(
                 title = current?.displayName ?: "",
                 isPlaying = isPlaying,
@@ -280,7 +293,7 @@ fun PlayerScreen(
 
             // 锁定锁的是滑动误触，不锁这两个按钮：锁定后 controlsVisible 已被置 false，
             // 靠 `|| locked` 让快退/快进仍然显示可用（用户配了 enabled 才有）
-            if (jumpLeft.enabled && (controlsVisible || jumpLeft.constantVisible || locked)) {
+            if (jumpLeft.enabled && (controlsVisible || jumpLeft.constantVisible || locked) && !whiteboardVisible) {
                 ConfigJumpButton(
                     config = jumpLeft,
                     forward = false,
@@ -292,7 +305,7 @@ fun PlayerScreen(
                     }
                 )
             }
-            if (jumpRight.enabled && (controlsVisible || jumpRight.constantVisible || locked)) {
+            if (jumpRight.enabled && (controlsVisible || jumpRight.constantVisible || locked) && !whiteboardVisible) {
                 ConfigJumpButton(
                     config = jumpRight,
                     forward = true,
@@ -307,7 +320,7 @@ fun PlayerScreen(
         }
 
         // ---------- 字幕 ----------
-        if (subtitlePrefs.enabled && subtitleText.isNotBlank()) {
+        if (!whiteboardVisible && subtitlePrefs.enabled && subtitleText.isNotBlank()) {
             Text(
                 text = subtitleText,
                 modifier = Modifier
@@ -332,7 +345,7 @@ fun PlayerScreen(
         }
 
         // ---------- 长按加速提示 ----------
-        if (boosting) {
+        if (!whiteboardVisible && boosting) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -346,7 +359,7 @@ fun PlayerScreen(
         }
 
         // ---------- 下一集倒计时 ----------
-        nextUp?.let { state ->
+        if (!whiteboardVisible) nextUp?.let { state ->
             NextUpCard(
                 state = state,
                 modifier = Modifier
@@ -360,7 +373,7 @@ fun PlayerScreen(
         // ---------- 右侧中部的锁定 / 解锁按钮 ----------
         // 只在控件可见时出现（进页面、点屏幕唤出），跟着控件一起 3 秒后收掉。
         // 全屏看片时右侧不该常年挂着一个按钮。
-        if (controlsVisible) {
+        if (controlsVisible && !whiteboardVisible) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -392,7 +405,7 @@ fun PlayerScreen(
         // ---------- 锁定态的只读进度条 ----------
         // 锁定后工具条不出现，点一下屏幕只想瞄一眼播到哪了：给一条进度 + 两个时间，
         // 不可拖动（拖动属于被冻结的滑动手势），跟着 controlsVisible 一起 3 秒后收掉
-        if (locked && controlsVisible) {
+        if (locked && controlsVisible && !whiteboardVisible) {
             val fraction = if (durationMs > 0) {
                 (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
             } else 0f
@@ -431,7 +444,32 @@ fun PlayerScreen(
             }
         }
 
-        overlay?.let { text ->
+        // ---------- 暂停时的画板入口（锁定时固定右上角，未锁定时让开顶部控制栏） ----------
+        // 用 playWhenReady 排除缓冲状态：只有用户主动暂停时才出现
+        if (!isPlaying && !playWhenReady && !whiteboardVisible) {
+            val boardTopPadding = if (!locked && controlsVisible) 60.dp else 16.dp
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = boardTopPadding, end = 16.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(PlayerColors.PlayerPlayBg)
+                    .clickable { whiteboardVisible = true }
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Brush,
+                    contentDescription = "打开画板",
+                    tint = Color.White,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(text = "画板", color = Color.White, fontSize = 11.5.sp)
+            }
+        }
+
+        if (!whiteboardVisible) overlay?.let { text ->
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -443,7 +481,7 @@ fun PlayerScreen(
             }
         }
 
-        resumeHint?.let { hint ->
+        if (!whiteboardVisible) resumeHint?.let { hint ->
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -456,7 +494,7 @@ fun PlayerScreen(
             }
         }
 
-        if (connecting) {
+        if (!whiteboardVisible && connecting) {
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -466,6 +504,16 @@ fun PlayerScreen(
             ) {
                 Text(text = "正在连接播放器…", color = Color.White, fontSize = 12.sp)
             }
+        }
+
+        // ---------- 暂停画板：盖在暂停画面上方 ----------
+        if (whiteboardVisible) {
+            PlayerWhiteboard(
+                penColorArgb = penColorArgb,
+                penWidthDp = boardPenWidthDp.toFloat(),
+                onColorChange = { penColorArgb = it },
+                onExit = { whiteboardVisible = false }
+            )
         }
     }
 

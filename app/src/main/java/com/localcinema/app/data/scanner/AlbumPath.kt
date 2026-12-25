@@ -37,6 +37,15 @@ object AlbumPath {
         return parse(docId).relativePath
     }
 
+    /** 从文档（视频/字幕）uri 解析存储相对路径，如 "Movies/权力的游戏/S01E01.mp4" */
+    fun relativePathFromDocumentUri(documentUri: String?): String? {
+        if (documentUri.isNullOrBlank()) return null
+        val docId = runCatching {
+            DocumentsContract.getDocumentId(Uri.parse(documentUri))
+        }.getOrNull() ?: return null
+        return parse(docId).relativePath?.takeIf { it.isNotEmpty() }
+    }
+
     /** 统一成无首尾斜杠、用 / 分隔的形式；空路径表示存储卷根目录 */
     fun normalize(path: String): String =
         path.replace('\\', '/').trim('/')

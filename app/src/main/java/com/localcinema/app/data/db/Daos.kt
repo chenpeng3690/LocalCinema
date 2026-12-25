@@ -64,6 +64,10 @@ interface VideoDao {
     @Query("SELECT * FROM videos WHERE albumId = :albumId ORDER BY displayName COLLATE NOCASE ASC")
     suspend fun listByAlbum(albumId: String): List<VideoEntity>
 
+    /** 备份导出播放进度时需要全部视频记录 */
+    @Query("SELECT * FROM videos")
+    suspend fun getAll(): List<VideoEntity>
+
     @Query("SELECT * FROM videos WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): VideoEntity?
 
@@ -156,6 +160,10 @@ interface PlaybackStateDao {
 
     @Query("SELECT * FROM playback_state")
     fun observeAll(): Flow<List<PlaybackStateEntity>>
+
+    /** 备份导出播放进度时一次性读取全部记录 */
+    @Query("SELECT * FROM playback_state")
+    suspend fun listAll(): List<PlaybackStateEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(state: PlaybackStateEntity)
