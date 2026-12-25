@@ -194,6 +194,18 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch { repository.scanAlbum(album.id) }
     }
 
+    /** 手动为专辑重新选择目录（换机恢复后，或文件夹搬家后） */
+    fun relink(album: AlbumEntity, treeUri: Uri) {
+        viewModelScope.launch {
+            val ok = repository.relinkAlbum(album.id, treeUri)
+            if (!ok) {
+                Toast.makeText(appContext, "无法读取该目录，请重新选择", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            repository.scanAlbum(album.id)
+        }
+    }
+
     fun rename(album: AlbumEntity, newName: String) {
         viewModelScope.launch {
             repository.renameAlbum(album, newName)
@@ -230,6 +242,7 @@ fun HomeScreen(
 
     var menuAlbum by remember { mutableStateOf<AlbumEntity?>(null) }
     var renameTarget by remember { mutableStateOf<AlbumEntity?>(null) }
+    var relinkTarget by remember { mutableStateOf<AlbumEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<AlbumEntity?>(null) }
     var recentMenu by remember { mutableStateOf<RecentRow?>(null) }
     val sheetState = rememberModalBottomSheetState()
@@ -238,6 +251,15 @@ fun HomeScreen(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri: Uri? ->
         if (uri != null) viewModel.onTreeSelected(uri)
+    }
+
+    // 长按专辑 → 重新关联目录：为某个专辑单独选择它现在所在的文件夹
+    val relinkPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        val target = relinkTarget
+        relinkTarget = null
+        if (uri != null && target != null) viewModel.relink(target, uri)
     }
 
     LaunchedEffect(scanState) {
@@ -390,6 +412,15 @@ fun HomeScreen(
                     onClick = {
                         menuAlbum = null
                         viewModel.rescan(album)
+                    }
+                )
+                SheetAction(
+                    icon = Icons.Rounded.FolderOpen,
+                    label = "重新关联目录",
+                    onClick = {
+                        menuAlbum = null
+                        relinkTarget = album
+                        relinkPicker.launch(null)
                     }
                 )
                 SheetAction(
@@ -1048,7 +1079,12 @@ private fun AlbumCard(
 }
 
 private fun pathHint(album: AlbumEntity): String {
-    val raw = album.rootPath ?: album.treeUri ?: return "路径未授权"
+    if (album.treeUri.isNullOrBlank()) {
+        val rel = album.relativePath?.takeIf { it.isNotBlank() }
+        return if (rel != null) "待关联 · $rel" else "待重新关联目录"
+    }
+    val raw = listOfNotNull(album.rootPath, album.relativePath, album.treeUri)
+        .firstOrNull { it.isNotBlank() } ?: return "已授权目录"
     val decoded = Uri.decode(raw)
     return decoded.trimEnd('/').substringAfterLast('/').ifBlank { "已授权目录" }
 }

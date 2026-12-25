@@ -515,7 +515,12 @@ fun AlbumDetailScreen(
                         )
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            text = if (query.isBlank()) "这个专辑里没有找到视频" else "没有匹配的视频",
+                            text = when {
+                                query.isNotBlank() -> "没有匹配的视频"
+                                album?.treeUri.isNullOrBlank() ->
+                                    "目录尚未关联，请到首页长按专辑选择「重新关联目录」"
+                                else -> "这个专辑里没有找到视频"
+                            },
                             fontSize = 12.sp,
                             color = PlayerColors.TextSecondary
                         )

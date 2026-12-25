@@ -113,6 +113,7 @@ private data class Choice<T>(val label: String, val value: T)
 @Composable
 fun SettingsScreen(
     onOpenJumpSettings: (String) -> Unit,
+    onOpenBackup: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -260,10 +261,18 @@ fun SettingsScreen(
             )
         }
 
+        SettingGroup(title = "数据") {
+            SettingValueRow(
+                title = "备份与恢复",
+                value = "设置 · 专辑 · 封面",
+                onClick = onOpenBackup
+            )
+        }
+
         SettingGroup(title = "关于") {
             SettingValueRow(
                 title = "版本",
-                value = "0.2.0",
+                value = "1.1.0",
                 onClick = null
             )
             SettingDivider()
@@ -406,7 +415,7 @@ private fun <T> ChoiceDialog(
 }
 
 @Composable
-private fun SettingGroup(
+internal fun SettingGroup(
     title: String,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -459,7 +468,7 @@ private fun SettingSwitchRow(
 }
 
 @Composable
-private fun SettingValueRow(
+internal fun SettingValueRow(
     title: String,
     value: String,
     onClick: (() -> Unit)?
@@ -494,7 +503,7 @@ private fun SettingValueRow(
 }
 
 @Composable
-private fun SettingDivider() {
+internal fun SettingDivider() {
     HorizontalDivider(
         modifier = Modifier.padding(start = 14.dp),
         thickness = 1.dp,
@@ -502,6 +511,6 @@ private fun SettingDivider() {
     )
 }
 
-private fun toast(context: android.content.Context, message: String) {
+internal fun toast(context: android.content.Context, message: String) {
     Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
 }

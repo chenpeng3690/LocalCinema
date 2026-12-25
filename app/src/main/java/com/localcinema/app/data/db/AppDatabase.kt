@@ -11,7 +11,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VideoEntity::class,
         PlaybackStateEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -36,6 +36,14 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+        /** v3 → v4：记录专辑在授权树内的目录 id 与存储相对路径，支持换机后按相对路径重新关联 */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE albums ADD COLUMN docId TEXT")
+                db.execSQL("ALTER TABLE albums ADD COLUMN relativePath TEXT")
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
     }
 }

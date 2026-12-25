@@ -47,14 +47,17 @@ class SafScanner @Inject constructor(
         treeUri: Uri,
         recursive: Boolean,
         onProgress: (scanned: Int, found: Int) -> Unit,
-        isCancelled: () -> Boolean
+        isCancelled: () -> Boolean,
+        /** 从授权树内的哪个目录开始扫；null 表示从 treeUri 指向的根目录开始 */
+        startDocId: String? = null
     ): List<ScannedVideo> = withContext(Dispatchers.IO) {
         val result = ArrayList<ScannedVideo>()
         /** key = "父目录docId|去扩展名的文件名"，用于视频与字幕配对 */
         val subtitleMap = HashMap<String, Uri>()
         var scanned = 0
 
-        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+        val rootDocId = startDocId?.takeIf { it.isNotBlank() }
+            ?: runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
             ?: return@withContext emptyList()
 
         // 迭代遍历，禁用递归函数，避免深层目录栈溢出
@@ -117,6 +120,17 @@ class SafScanner @Inject constructor(
                 subtitleUri = subtitleMap["${video.parentDocId}|${video.displayName}"]
             )
         }
+    }
+
+    /**
+     * 在 parentDocId 的直接子目录中查找指定名字的目录，返回其 documentId。
+     * 先精确匹配，找不到再忽略大小写（SD 卡常见 FAT 文件系统不区分大小写）。
+     */
+    fun findChildDirectoryId(treeUri: Uri, parentDocId: String, name: String): String? {
+        val children = listChildren(treeUri, parentDocId)
+        val dirs = children.filter { it.isDirectory }
+        return (dirs.firstOrNull { it.name == name }
+            ?: dirs.firstOrNull { it.name.equals(name, ignoreCase = true) })?.docId
     }
 
     private fun listChildren(treeUri: Uri, parentDocId: String): List<DocEntry> {

@@ -8,6 +8,7 @@ import com.localcinema.app.data.db.AlbumDao
 import com.localcinema.app.data.db.AlbumEntity
 import com.localcinema.app.data.db.VideoDao
 import com.localcinema.app.data.db.VideoEntity
+import com.localcinema.app.data.scanner.AlbumPath
 import com.localcinema.app.data.scanner.SafScanner
 import com.localcinema.app.data.scanner.VideoFormats
 import com.localcinema.app.data.thumb.ThumbnailStore
@@ -17,7 +18,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import javax.inject.Inject
@@ -29,6 +29,12 @@ sealed interface ScanState {
     data class Done(val albumId: String, val count: Int) : ScanState
     data class Failed(val albumId: String?, val message: String) : ScanState
 }
+
+/** 批量重新关联的结果 */
+data class RelinkResult(
+    val matchedIds: List<String>,
+    val unmatchedIds: List<String>
+)
 
 /**
  * 专辑与媒体库的唯一编排入口。
@@ -65,8 +71,32 @@ class LibraryRepository @Inject constructor(
         }
 
         val uriString = treeUri.toString()
-        val existing = albumDao.observeAll().first().firstOrNull { it.treeUri == uriString }
+        val allAlbums = albumDao.getAll()
+        val existing = allAlbums.firstOrNull { it.treeUri == uriString }
         if (existing != null) return@withContext existing.id
+
+        val relativePath = AlbumPath.parse(
+            runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+        ).relativePath
+
+        // 备份恢复后尚未关联目录的专辑：用户手动重新选中了相同相对路径的目录时，
+        // 直接复用原专辑（保留封面、名称与排序），避免创建重复专辑
+        if (relativePath != null) {
+            val pending = allAlbums.firstOrNull { album ->
+                album.treeUri.isNullOrBlank() &&
+                    album.relativePath?.let { AlbumPath.normalize(it) == relativePath } == true
+            }
+            if (pending != null) {
+                albumDao.upsert(
+                    pending.copy(
+                        treeUri = uriString,
+                        docId = null,
+                        rootPath = relativePath
+                    )
+                )
+                return@withContext pending.id
+            }
+        }
 
         val now = System.currentTimeMillis()
         val id = UUID.randomUUID().toString()
@@ -75,10 +105,13 @@ class LibraryRepository @Inject constructor(
                 id = id,
                 name = resolveAlbumName(treeUri),
                 treeUri = uriString,
-                rootPath = null,
+                rootPath = relativePath,
                 coverPath = null,
                 createdAt = now,
-                lastAccessedAt = now
+                lastAccessedAt = now,
+                // 新加入的专辑：treeUri 直接指向专辑目录，不需要单独的 docId
+                docId = null,
+                relativePath = relativePath
             )
         )
         id
@@ -108,7 +141,9 @@ class LibraryRepository @Inject constructor(
                         _scanState.value = ScanState.Running(albumId, scannedCount, found)
                     }
                 },
-                isCancelled = { cancelled }
+                isCancelled = { cancelled },
+                // 从备份恢复的专辑：授权树根目录可能高于专辑目录，从记录的目录 id 开始扫
+                startDocId = album.docId
             )
 
             if (cancelled) {
@@ -159,15 +194,18 @@ class LibraryRepository @Inject constructor(
                 }
             }
 
-            // 专辑封面取第一个视频的缩略图
-            entities.firstOrNull()?.let { first ->
-                val file = thumbs.ensure(
-                    uri = Uri.parse(first.uri),
-                    videoId = first.id,
-                    durationMs = first.durationMs
-                )
-                if (file != null) {
-                    albumDao.upsert(album.copy(coverPath = file.absolutePath))
+            // 专辑封面取第一个视频的缩略图；用户自定义的封面（covers 目录）不覆盖
+            val latest = albumDao.getById(albumId) ?: album
+            if (!hasCustomCover(latest.coverPath)) {
+                entities.firstOrNull()?.let { first ->
+                    val file = thumbs.ensure(
+                        uri = Uri.parse(first.uri),
+                        videoId = first.id,
+                        durationMs = first.durationMs
+                    )
+                    if (file != null) {
+                        albumDao.upsert(latest.copy(coverPath = file.absolutePath))
+                    }
                 }
             }
 
@@ -209,6 +247,114 @@ class LibraryRepository @Inject constructor(
             } ?: return@runCatching false
             albumDao.upsert(album.copy(coverPath = target.absolutePath))
             true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * 用户为某个专辑直接选定了目录（换机后恢复、或文件夹搬家时用）。
+     * 授权的是专辑目录本身，treeUri 直接指向它，docId 置空。
+     */
+    suspend fun relinkAlbum(albumId: String, treeUri: Uri): Boolean = withContext(Dispatchers.IO) {
+        val album = albumDao.getById(albumId) ?: return@withContext false
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+            ?: return@withContext false
+        val relativePath = AlbumPath.parse(docId).relativePath
+        albumDao.upsert(
+            album.copy(
+                treeUri = treeUri.toString(),
+                docId = null,
+                rootPath = relativePath ?: album.rootPath,
+                relativePath = relativePath ?: album.relativePath
+            )
+        )
+        true
+    }
+
+    /**
+     * 换机恢复后批量重新关联：用户只授权一次祖先目录（如 Movies 或存储卷根），
+     * 其余按每个专辑备份的相对路径逐级查找同名子目录。
+     * 只更新关联信息，扫描由调用方随后逐个触发。
+     */
+    suspend fun relinkAlbumsFromRoot(rootTreeUri: Uri, albumIds: List<String>): RelinkResult =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    rootTreeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(rootTreeUri) }.getOrNull()
+                ?: return@withContext RelinkResult(emptyList(), albumIds)
+            val rootRelative = AlbumPath.parse(rootDocId).relativePath
+            val rootTreeString = rootTreeUri.toString()
+            val matched = ArrayList<String>()
+            val unmatched = ArrayList<String>()
+
+            albumIds.forEach { id ->
+                val album = albumDao.getById(id) ?: return@forEach
+                val targetRelative = (album.relativePath?.takeIf { it.isNotBlank() }
+                    ?: AlbumPath.relativePathFromTreeUri(album.treeUri))
+                val target = targetRelative?.takeIf { it.isNotBlank() }
+                val foundDocId = if (rootRelative != null && target != null) {
+                    val segments = AlbumPath.remainingSegments(rootRelative, target)
+                    if (segments == null) {
+                        null
+                    } else {
+                        var current: String? = rootDocId
+                        for (segment in segments) {
+                            current = current?.let { parent ->
+                                scanner.findChildDirectoryId(rootTreeUri, parent, segment)
+                            }
+                            if (current == null) break
+                        }
+                        current
+                    }
+                } else {
+                    null
+                }
+
+                if (foundDocId != null && target != null) {
+                    val normalizedTarget = AlbumPath.normalize(target)
+                    albumDao.upsert(
+                        album.copy(
+                            treeUri = rootTreeString,
+                            // 专辑目录就是用户选中的根目录时无需额外 docId
+                            docId = if (foundDocId == rootDocId) null else foundDocId,
+                            relativePath = normalizedTarget,
+                            rootPath = normalizedTarget
+                        )
+                    )
+                    matched += id
+                } else {
+                    unmatched += id
+                }
+            }
+            if (matched.isEmpty()) {
+                // 没有任何专辑用上这次授权，释放掉避免白占持久化授权名额
+                runCatching {
+                    context.contentResolver.releasePersistableUriPermission(
+                        rootTreeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+            }
+            RelinkResult(matched, unmatched)
+        }
+
+    /** 自定义封面存在且位于应用私有 covers 目录 */
+    private fun hasCustomCover(path: String?): Boolean {
+        if (path.isNullOrBlank()) return false
+        val file = java.io.File(path)
+        if (!file.exists() || file.length() <= 0) return false
+        val coversDir = java.io.File(context.filesDir, "covers")
+        return runCatching {
+            file.canonicalPath.startsWith(coversDir.canonicalPath + java.io.File.separator)
         }.getOrDefault(false)
     }
 

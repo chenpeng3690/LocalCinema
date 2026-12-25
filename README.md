@@ -6,7 +6,7 @@ Android 本地视频播放器。纯离线、无网络权限、数据只存在本
 - 技术栈：Kotlin 2.0.20 · Jetpack Compose · Hilt · Room · DataStore · Media3
 - 安装包：**release 3.3MB**（R8 压缩后），debug 约 22MB
 - 最低版本：Android 7.0（minSdk 24），targetSdk 34
-- 当前版本：0.4.2（versionCode 14）
+- 当前版本：1.1.0（versionCode 14）
 
 ---
 
@@ -151,6 +151,18 @@ gradle wrapper --gradle-version 8.9
 - 通知栏自动生成播放控制与进度，锁屏可控
 - 设置项「后台播放」控制退到后台是否暂停
 
+### 备份与恢复（换机迁移）
+- 入口：设置 → 数据 → 备份与恢复
+- **备份到文件**：导出一个 `.zip`，包含全部设置、专辑（名称、排序、递归、封面、存储相对路径）与专辑封面图片
+- **从备份恢复**：恢复前先展示备份时间、专辑数、封面数与专辑名；确认后覆盖设置并合并专辑（同机恢复保留已有目录授权）
+- **换机重新关联**：恢复后的专辑先显示「待关联」，在备份页选择一次视频所在的上级目录（如 `Movies`），
+  应用按备份中记录的相对路径逐级查找同名子目录、重新授权并自动扫描，相同相对目录即可识别出视频
+- 单个专辑目录搬家时：首页长按专辑 → **重新关联目录**，直接选中新文件夹即可
+- 不包含视频文件本身与播放进度；相对路径依赖外部存储的 `卷:相对路径` documentId（如 `primary:Movies/权力的游戏`）
+- 专辑封面（自动抽帧与用户自选）都会打包进备份；恢复后重新扫描不会覆盖恢复出来的封面
+- 恢复后如果手动用「＋」重新添加同一相对路径的目录，会自动复用原来的待关联专辑（保留封面、名称与排序），不会产生重复专辑
+- 数据库升级到 v4：`albums` 新增 `docId`、`relativePath` 字段，旧版本数据启动时自动迁移
+
 ---
 
 ## 三、待办与暂缓
@@ -184,11 +196,12 @@ app/src/main/java/com/localcinema/app/
 │   ├── PlaybackService.kt       MediaSessionService，持有 ExoPlayer
 │   └── PlayerConnection.kt      MediaController 异步连接
 ├── data/
-│   ├── db/                      Room v3：albums / videos / playback_state
+│   ├── db/                      Room v4：albums / videos / playback_state
 │   ├── prefs/                   DataStore：设置、按钮配置、播放模式、字幕样式
-│   ├── scanner/                 SAF 扫描、自然排序、格式判定
+│   ├── scanner/                 SAF 扫描、目录相对路径解析、自然排序、格式判定
 │   ├── subtitle/                SRT/VTT/ASS 解析 + 编码探测
 │   ├── thumb/                   抽帧与磁盘缓存
+│   ├── backup/                  备份导出 / 预览 / 恢复（zip + backup.json）
 │   └── repo/                    LibraryRepository / PlaybackRepository
 ├── ui/
 │   ├── nav/AppRoot.kt           四 Tab + 路由 + 冷启动直达
@@ -367,3 +380,20 @@ media3 的 `DefaultMediaNotificationProvider` 不设置就用它自带的占位�
 - `fallbackToDestructiveMigration()` 仍在（作为迁移失败的最后兜底），上线前应移除
 - 播放模式是全局设置，不按专辑记忆
 - 深色主题下启动无闪屏；浅色主题冷启动会先看到一帧深色窗口背景（`themes.xml` 的 `windowBackground` 是静态资源，无法跟随应用内设置）
+- 备份不包含视频文件与播放进度；换机后视频需自行拷贝到相同的相对目录
+- Android 11+ 的系统文件夹选择器不允许直接选内部存储根目录，换机重新关联时请选择 `Movies` 这类上级目录；分散在不同上级目录的专辑可多次关联，或首页长按单个专辑单独关联
+
+---
+
+## 九、更新日志
+
+### v1.1.0（versionCode 14）
+- 新增 **备份与恢复**（设置 → 数据 → 备份与恢复）：
+  - 备份到 `.zip` 文件：全部设置 + 专辑（名称、排序、递归、封面、存储相对路径）+ 专辑封面图片
+  - 从备份恢复：先预览备份摘要再确认，恢复设置、合并专辑并还原封面
+  - 换机重新关联：选择一次视频上级目录，按相对路径批量找回各专辑并自动重新扫描
+- 首页专辑长按菜单新增 **重新关联目录**，专辑文件夹搬家或恢复后未自动匹配时可单独指定
+- 专辑详情在目录未关联时给出重新关联提示
+- `albums` 表新增 `docId` / `relativePath`（Room v3 → v4 自动迁移），`SafScanner` 支持从授权树内指定子目录开始扫描
+- 重新扫描不再覆盖用户自定义专辑封面
+- 设置页「关于 → 版本」显示更新为 1.1.0；`local.properties` 补齐本机 SDK 路径（已 gitignore，不随仓库提交）

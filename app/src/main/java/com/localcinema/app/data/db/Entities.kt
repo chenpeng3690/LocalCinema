@@ -32,7 +32,18 @@ data class AlbumEntity(
     val recursive: Boolean = true,
     val accessMode: String = AccessMode.SAF,
     val createdAt: Long,
-    val lastAccessedAt: Long
+    val lastAccessedAt: Long,
+    /**
+     * 专辑目录在授权树内的 documentId。
+     * 直接授权到专辑目录的老数据为 null，此时从 treeUri 取 tree documentId；
+     * 恢复备份时 treeUri 指向用户选择的父目录，这里指向对应子目录。
+     */
+    val docId: String? = null,
+    /**
+     * 相对存储卷根目录的路径，如 "Movies/权力的游戏"。
+     * 用于换机后按同一相对目录重新找到专辑目录。
+     */
+    val relativePath: String? = null
 )
 
 @Entity(

@@ -14,6 +14,10 @@ interface AlbumDao {
     @Query("SELECT * FROM albums ORDER BY lastAccessedAt DESC")
     fun observeAll(): Flow<List<AlbumEntity>>
 
+    /** 备份导出、恢复合并时需要一次性拿到全部专辑 */
+    @Query("SELECT * FROM albums ORDER BY lastAccessedAt DESC")
+    suspend fun getAll(): List<AlbumEntity>
+
     @Query("SELECT * FROM albums WHERE name LIKE '%' || :keyword || '%' ORDER BY lastAccessedAt DESC")
     fun search(keyword: String): Flow<List<AlbumEntity>>
 

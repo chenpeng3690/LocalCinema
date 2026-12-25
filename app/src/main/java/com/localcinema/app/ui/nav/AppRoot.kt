@@ -51,6 +51,7 @@ import com.localcinema.app.data.prefs.SettingsStore
 import com.localcinema.app.ui.album.AlbumDetailScreen
 import com.localcinema.app.ui.home.HomeScreen
 import com.localcinema.app.ui.recent.RecentScreen
+import com.localcinema.app.ui.settings.BackupScreen
 import com.localcinema.app.ui.settings.JumpButtonSettingsScreen
 import com.localcinema.app.ui.settings.SettingsScreen
 import com.localcinema.app.ui.theme.Dimens
@@ -124,8 +125,13 @@ fun AppRoot() {
             composable(AppTab.Recent.route) { RecentScreen() }
             composable(AppTab.Settings.route) {
                 SettingsScreen(
-                    onOpenJumpSettings = { side -> navController.navigate("jump/$side") }
+                    onOpenJumpSettings = { side -> navController.navigate("jump/$side") },
+                    onOpenBackup = { navController.navigate("backup") }
                 )
+            }
+
+            composable("backup") {
+                BackupScreen(onBack = { navController.popBackStack() })
             }
 
             composable(

@@ -122,6 +122,41 @@ class SettingsStore @Inject constructor(
         )
     }
 
+    /** 从备份整体恢复设置：单次事务写入全部键，避免中途失败只恢复一半 */
+    suspend fun replaceAll(s: AppSettings) {
+        context.dataStore.edit { p ->
+            val lastAlbumId = s.lastAlbumId
+            if (lastAlbumId == null) p.remove(Keys.lastAlbumId) else p[Keys.lastAlbumId] = lastAlbumId
+            val lastVideoId = s.lastVideoId
+            if (lastVideoId == null) p.remove(Keys.lastVideoId) else p[Keys.lastVideoId] = lastVideoId
+            p[Keys.lastOpenedAt] = s.lastOpenedAt
+            p[Keys.startIntoLastAlbum] = s.startIntoLastAlbum
+            p[Keys.autoResumeLastVideo] = s.autoResumeLastVideo
+            p[Keys.hardwareDecode] = s.hardwareDecode
+            p[Keys.audioPitchCorrection] = s.audioPitchCorrection
+            p[Keys.keepScreenOn] = s.keepScreenOn
+            p[Keys.backgroundPlay] = s.backgroundPlay
+            p[Keys.defaultLandscape] = s.defaultLandscape
+            p[Keys.speedPercent] = s.speedPercent.coerceIn(50, 500)
+            p[Keys.jumpLeft] = s.jumpLeft.normalized().toJson()
+            p[Keys.jumpRight] = s.jumpRight.normalized().toJson()
+            p[Keys.playlistMode] = if (s.playlistMode in PlaylistMode.ALL) {
+                s.playlistMode
+            } else {
+                PlaylistMode.SEQUENCE
+            }
+            p[Keys.nextCountdown] = s.nextCountdown
+            p[Keys.longPressSpeedPercent] = s.longPressSpeedPercent.coerceIn(0, 500)
+            p[Keys.subtitleEnabled] = s.subtitleEnabled
+            p[Keys.subtitleFontSize] = s.subtitleFontSize.coerceIn(10f, 30f)
+            p[Keys.subtitleColorArgb] = s.subtitleColorArgb
+            p[Keys.subtitleDelayMs] = s.subtitleDelayMs.coerceIn(-60_000L, 60_000L)
+            p[Keys.subtitleBottomPadding] = s.subtitleBottomPadding.coerceIn(8, 160)
+            p[Keys.themeMode] = s.themeMode
+            p[Keys.jumpHintEnabled] = s.jumpHintEnabled
+        }
+    }
+
     /** 进入专辑时调用 */
     suspend fun setLastAlbum(albumId: String) {
         context.dataStore.edit {
