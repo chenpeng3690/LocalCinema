@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,14 +56,20 @@ private data class DrawStroke(
     val widthDp: Float
 )
 
-/** 可选的笔色：白、黄、红、绿、蓝 */
+/** 可选的笔色：白、黄、红、绿、蓝、黑（白底画面用黑色更清楚） */
 private val PEN_COLORS = listOf(
     0xFFFFFFFFL,
     0xFFFFE082L,
     0xFFFF6B6BL,
     0xFF69DB7CL,
-    0xFF74C0FCL
+    0xFF74C0FCL,
+    0xFF15151AL
 )
+
+private val BarBackground = Color(0x99000000)
+
+private const val TOP_BAR_HEIGHT_DP = 32
+private const val BOTTOM_BAR_HEIGHT_DP = 32
 
 /**
  * 暂停画板。
@@ -69,7 +77,8 @@ private val PEN_COLORS = listOf(
  * 在播放页暂停时（锁定或未锁定均可）从右上角「画板」进入：
  *  - 底部仍是暂停的 PlayerView，整屏盖一层轻微压暗的遮罩，画面仍看得清；
  *  - 中间透明 Canvas 手写，只保留颜色选择、撤销、清空、退出；
- *  - 粗细不在这里调，来自设置里的「画板 → 画笔粗细」，这里只显示当前值。
+ *  - 粗细不在这里调，来自设置里的「画板 → 画笔粗细」；
+ *  - 顶/底栏为紧凑单行，尽量少遮挡暂停画面。
  * 退出画板时笔画不保留（每次进入都是干净的一块）。
  */
 @Composable
@@ -83,8 +92,11 @@ fun PlayerWhiteboard(
     BackHandler(onBack = onExit)
 
     val strokes = remember { mutableStateListOf<DrawStroke>() }
+    // 清空前的笔画暂存，误点「清空」后可以用「撤销」找回
+    val clearedBatches = remember { mutableStateListOf<List<DrawStroke>>() }
     var currentStroke by remember { mutableStateOf<DrawStroke?>(null) }
     val hasStrokes = strokes.isNotEmpty()
+    val canUndo = hasStrokes || clearedBatches.isNotEmpty()
 
     // 轻微压暗而不模糊：视频画面大半仍能看清，白/彩色笔迹有足够对比度
     Box(
@@ -93,43 +105,39 @@ fun PlayerWhiteboard(
             .background(Color(0x4D000000))
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // ---------- 顶栏：退出 / 标题 / 撤销 / 清空 ----------
+            // ---------- 顶栏：退出 / 标题 / 撤销 / 清空（紧凑单行） ----------
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(PlayerColors.Scrim)
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .height(TOP_BAR_HEIGHT_DP.dp)
+                    .background(BarBackground)
+                    .padding(horizontal = 6.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .clip(RoundedCornerShape(9.dp))
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(8.dp))
                         .clickable(onClick = onExit)
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "退出画板",
                         tint = Color.White,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(15.dp)
                     )
-                    Spacer(Modifier.width(5.dp))
-                    Text(text = "退出", color = Color.White, fontSize = 11.5.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Text(text = "退出", color = Color.White, fontSize = 11.sp)
                 }
 
-                Column(
+                Text(
+                    text = "画板",
                     modifier = Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(text = "画板", color = Color.White, fontSize = 12.5.sp)
-                    Spacer(Modifier.size(1.dp))
-                    Text(
-                        text = "背景为当前暂停画面 · 可直接书写计算",
-                        color = PlayerColors.PlayerToolTint,
-                        fontSize = 9.sp
-                    )
-                }
+                    color = Color.White,
+                    fontSize = 11.5.sp
+                )
 
                 Row(
                     modifier = Modifier.align(Alignment.CenterEnd),
@@ -138,21 +146,30 @@ fun PlayerWhiteboard(
                     ToolbarAction(
                         icon = Icons.AutoMirrored.Rounded.Undo,
                         label = "撤销",
-                        enabled = hasStrokes,
+                        enabled = canUndo,
                         onClick = {
-                            if (strokes.isNotEmpty()) {
-                                strokes.removeAt(strokes.lastIndex)
-                                currentStroke = null
+                            when {
+                                strokes.isNotEmpty() -> {
+                                    strokes.removeAt(strokes.lastIndex)
+                                    currentStroke = null
+                                }
+                                clearedBatches.isNotEmpty() -> {
+                                    // 误点清空后，第一下撤销把清空前的笔画整批找回来
+                                    strokes.addAll(clearedBatches.removeAt(clearedBatches.lastIndex))
+                                    currentStroke = null
+                                }
                             }
                         }
                     )
-                    Spacer(Modifier.width(4.dp))
                     ToolbarAction(
                         icon = Icons.Rounded.Delete,
                         label = "清空",
                         enabled = hasStrokes,
                         onClick = {
-                            strokes.clear()
+                            if (strokes.isNotEmpty()) {
+                                clearedBatches.add(strokes.toList())
+                                strokes.clear()
+                            }
                             currentStroke = null
                         }
                     )
@@ -201,22 +218,23 @@ fun PlayerWhiteboard(
                 currentStroke?.let { drawStroke(it) }
             }
 
-            // ---------- 底栏：颜色 + 当前粗细提示 ----------
+            // ---------- 底栏：笔色色块（紧凑单行，不显示文字提示） ----------
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(PlayerColors.Scrim)
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                    .height(BOTTOM_BAR_HEIGHT_DP.dp)
+                    .background(BarBackground)
+                    .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = "笔色", color = PlayerColors.PlayerToolTint, fontSize = 11.sp)
-                Spacer(Modifier.width(12.dp))
+                Text(text = "笔色", color = PlayerColors.PlayerToolTint, fontSize = 10.sp)
+                Spacer(Modifier.width(10.dp))
                 PEN_COLORS.forEach { argb ->
                     val selected = argb == penColorArgb
                     Box(
                         modifier = Modifier
-                            .padding(end = 10.dp)
-                            .size(30.dp)
+                            .padding(end = 8.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
                             .background(if (selected) Color(0x33FFFFFF) else Color.Transparent)
                             .border(
@@ -235,12 +253,6 @@ fun PlayerWhiteboard(
                         )
                     }
                 }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = "粗细 ${penWidthDp.toInt()}dp · 在设置里调整",
-                    color = PlayerColors.PlayerToolTint,
-                    fontSize = 10.5.sp
-                )
             }
         }
     }
@@ -256,19 +268,20 @@ private fun ToolbarAction(
     val contentColor = if (enabled) Color.White else Color(0x66FFFFFF)
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(9.dp))
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(8.dp))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = contentColor,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(14.dp)
         )
-        Spacer(Modifier.width(5.dp))
-        Text(text = label, color = contentColor, fontSize = 11.5.sp)
+        Spacer(Modifier.width(4.dp))
+        Text(text = label, color = contentColor, fontSize = 11.sp)
     }
 }
 
